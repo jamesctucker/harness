@@ -1,0 +1,29 @@
+<task>
+{task_description}
+</task>
+
+<context>
+repo: {repo_name}
+files_in_repo: {file_count}
+estimated_tokens: {estimated_tokens}
+has_image_attachments: {has_image}
+mode_hint_from_cli: {mode_hint}
+</context>
+
+You are a task classifier. Pick the SINGLE best mode from this list:
+- design    (planning, architecture, scoping)
+- implement (writing code)
+- test      (writing/running tests)
+- review    (critique, audit, code review)
+- deploy    (release, ship, infrastructure)
+- debug     (find a bug, trace an issue)
+- summarize (compress, recap, brief)
+- research  (investigate, learn, explore)
+
+Also rate the REASONING DIFFICULTY — how much deep thinking, analysis, or problem-solving the task requires:
+- 1 = low: mechanical, repetitive, lookup, formatting, cleanup
+- 2 = medium: straightforward implementation, standard patterns, moderate debugging
+- 3 = high: novel architecture, complex debugging, security review, multi-system reasoning
+
+Return ONLY valid JSON, no prose:
+{"mode": "<one>", "confidence": <0.0-1.0>, "reasoning": "<one short sentence>", "reasoning_level": <1|2|3>}

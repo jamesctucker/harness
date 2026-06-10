@@ -1,0 +1,26 @@
+version: 1
+
+models:
+  - id: deepseek-v4-pro
+    transport: deepseek
+    model: deepseek-v4-pro
+    capabilities: [tool_use, json_mode, streaming, reasoning]
+    cost_per_1m_input: 0.50
+    cost_per_1m_output: 2.00
+
+  - id: deepseek-v4-flash
+    transport: deepseek
+    model: deepseek-v4-flash
+    capabilities: [json_mode, streaming]
+    cost_per_1m_input: 0.10
+    cost_per_1m_output: 0.50
+
+  - id: glm-5.1
+    transport: opencode-go
+    model: glm-5.1
+    capabilities: [tool_use, streaming]
+
+  - id: kimi-k2.6
+    transport: opencode-go
+    model: kimi-k2.6
+    capabilities: [tool_use, streaming, long_context]

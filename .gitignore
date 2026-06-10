@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Local secrets (never commit)
+config/providers.local.yml
+.env
+
+# Build output
+bin/
+
+# Database
+memory/audit/harness.db
+
+# Bun
+.bun/

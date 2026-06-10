@@ -1,0 +1,60 @@
+version: 1
+
+defaults:
+  fallback_chain: [deepseek-v4-flash, deepseek-v4-pro]
+  classifier_min_confidence: 0.6
+  below_confidence_action: implement
+
+rules:
+  - id: implement-default
+    mode: implement
+    model: deepseek-v4-pro
+    fallback: glm-5.1
+    conditions:
+      # High reasoning regardless of scope → pro (reviews, debugging, architecture)
+      - when:
+          reasoning_greater_than: 2
+        model: deepseek-v4-pro
+      # Small scope + low reasoning → flash (mechanical, lookup, cleanup)
+      - when:
+          estimated_diff_lines_less_than: 50
+          reasoning_less_than: 2
+        model: deepseek-v4-flash
+      # Small scope regardless → flash
+      - when:
+          estimated_diff_lines_less_than: 50
+        model: deepseek-v4-flash
+      # Medium/large scope → pro (standard implementation)
+      - when:
+          estimated_diff_lines_less_than: 200
+        model: deepseek-v4-pro
+
+  # Phase 2: remaining modes will be added here
+  # - id: design-default
+  #   mode: design
+  #   model: glm-5.1
+  #   fallback: kimi-k2.6
+  # - id: test-default
+  #   mode: test
+  #   model: deepseek-v4-flash
+  #   fallback: deepseek-v4-pro
+  # - id: review-default
+  #   mode: review
+  #   model: kimi-k2.6
+  #   fallback: glm-5.1
+  # - id: deploy-default
+  #   mode: deploy
+  #   model: glm-5.1
+  #   fallback: kimi-k2.6
+  # - id: debug-default
+  #   mode: debug
+  #   model: deepseek-v4-pro
+  #   fallback: kimi-k2.6
+  # - id: summarize-default
+  #   mode: summarize
+  #   model: deepseek-v4-flash
+  #   fallback: deepseek-v4-pro
+  # - id: research-default
+  #   mode: research
+  #   model: glm-5.1
+  #   fallback: kimi-k2.6

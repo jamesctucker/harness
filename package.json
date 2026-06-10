@@ -1,0 +1,30 @@
+{
+  "name": "harness",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "harness": "src/cli.ts"
+  },
+  "scripts": {
+    "dev": "bun run src/cli.ts",
+    "build": "bun build src/cli.ts --compile --outfile bin/harness",
+    "check": "biome check src/ tests/",
+    "format": "biome format --write src/ tests/",
+    "lint": "biome lint src/ tests/",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.4.16",
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "@opencode-ai/sdk": "^1.17.3",
+    "yaml": "^2.9.0",
+    "zod": "^4.4.3"
+  }
+}

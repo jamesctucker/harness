@@ -1,0 +1,8 @@
+# Local provider secrets — copy from providers.local.yml.example
+# This file is gitignored
+deepseek:
+  api_key: ${DEEPSEEK_API_KEY}
+  base_url: https://api.deepseek.com/v1
+
+opencode-go:
+  base_url: http://localhost:4096
