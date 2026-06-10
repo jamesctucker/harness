@@ -4,6 +4,19 @@ import { dirname } from "node:path";
 import { resolveDbPath } from "./paths.js";
 import type { Classification, ModelPick, TaskContext } from "./types.js";
 
+function providerFromTransport(transport: string): string {
+	switch (transport) {
+		case "opencode-go":
+			return "opencode";
+		case "deepseek":
+			return "deepseek";
+		case "openrouter":
+			return "openrouter";
+		default:
+			return transport;
+	}
+}
+
 export interface CallRecord {
 	id?: number;
 	ts: string;
@@ -85,18 +98,18 @@ export class Telemetry {
 		stmt.run(
 			new Date().toISOString(),
 			classification.mode,
-			classification.mode,
+			classification.originalMode ?? classification.mode,
 			classification.confidence,
 			pick.reason,
 			pick.model,
-			"",
+			providerFromTransport(pick.transport),
 			pick.transport,
 			result.inputTokens ?? context.estimatedTokens,
 			result.outputTokens ?? 0,
 			pick.estimatedCostUsd,
 			result.latencyMs ?? 0,
 			result.succeeded ? 1 : 0,
-			result.fallbackUsed ?? pick.fallback,
+			result.fallbackUsed ?? null,
 			result.userOverride ? 1 : 0,
 			null,
 		);

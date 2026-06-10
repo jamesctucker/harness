@@ -5,6 +5,7 @@ import { analyze } from "./analyzer.js";
 import type { Classifier } from "./classifier.js";
 import { resolveSkillsDir } from "./paths.js";
 import type { Router } from "./router.js";
+import { SessionManager } from "./session.js";
 import type { Classification, Mode, ModelConfig, ModelPick, TaskContext } from "./types.js";
 import { REASONING_LEVEL_LABELS } from "./types.js";
 
@@ -24,6 +25,8 @@ export interface ExecutorOptions {
 	verbose?: boolean;
 	modelOverride?: string;
 	modeOverride?: string;
+	sessionId?: string;
+	reclassify?: boolean;
 	skillDir?: string;
 }
 
@@ -33,6 +36,7 @@ export class Executor {
 	private router: Router;
 	private models: Map<string, ModelConfig>;
 	private skillsDir: string;
+	private sessionManager: SessionManager;
 
 	constructor(
 		client: OpencodeClient,
@@ -40,56 +44,93 @@ export class Executor {
 		router: Router,
 		models: Map<string, ModelConfig>,
 		skillsDir?: string,
+		sessionManager?: SessionManager,
 	) {
 		this.client = client;
 		this.classifier = classifier;
 		this.router = router;
 		this.models = models;
 		this.skillsDir = skillsDir ?? resolveSkillsDir();
+		this.sessionManager = sessionManager ?? new SessionManager();
 	}
 
 	async execute(task: string, mode: string, opts: ExecutorOptions): Promise<ExecutorResult> {
 		const context = analyze(task, process.cwd());
 
-		const classification = await this.classifier.classify(
-			task,
-			context,
-			opts.modeOverride as Mode | undefined,
-		);
+		// Check for existing session continuation
+		const existingSession = opts.sessionId ? this.sessionManager.get(opts.sessionId) : undefined;
 
-		const enrichedContext: TaskContext = {
-			...context,
-			reasoningLevel: context.reasoningLevel ?? classification.reasoningLevel,
-		};
+		let classification: Classification;
+		let pick: ModelPick;
 
-		const pick = this.router.route(
-			classification,
-			enrichedContext,
-			opts.modelOverride,
-			opts.modeOverride as Classification["mode"],
-		);
+		if (existingSession && !opts.reclassify) {
+			// Reuse pinned model — skip classifier and router
+			classification = existingSession.classification;
+			pick = existingSession.pick;
 
-		if (opts.dryRun) {
-			console.log(this.formatDecisionChain(classification, pick, enrichedContext));
-			return { pick, classification, context: enrichedContext };
-		}
+			if (opts.dryRun) {
+				console.log(
+					this.formatDecisionChain(classification, pick, context) +
+						`, session_pinned=${existingSession.sessionId}`,
+				);
+				return { pick, classification, context };
+			}
 
-		if (opts.verbose) {
-			console.log(this.formatDecisionChain(classification, pick, enrichedContext));
+			if (opts.verbose) {
+				console.log(
+					this.formatDecisionChain(classification, pick, context) +
+						`, session_pinned=${existingSession.sessionId}`,
+				);
+			}
+		} else {
+			// Fresh classification + routing
+			classification = await this.classifier.classify(task, context, {
+				modeHint: mode as Mode,
+				modeOverride: opts.modeOverride as Mode | undefined,
+			});
+
+			const enrichedContext: TaskContext = {
+				...context,
+				reasoningLevel: context.reasoningLevel ?? classification.reasoningLevel,
+			};
+
+			pick = this.router.route(
+				classification,
+				enrichedContext,
+				opts.modelOverride,
+				opts.modeOverride as Classification["mode"],
+			);
+
+			if (opts.dryRun) {
+				console.log(this.formatDecisionChain(classification, pick, enrichedContext));
+				return { pick, classification, context: enrichedContext };
+			}
+
+			if (opts.verbose) {
+				console.log(this.formatDecisionChain(classification, pick, enrichedContext));
+			}
 		}
 
 		const systemPrompt = this.loadSkillPrompt(mode);
 		const modelConfig = this.models.get(pick.model);
 
-		const sessionResult = await this.client.session.create({
-			body: { title: `harness: ${task.slice(0, 80)}` },
-		});
-
-		if (!sessionResult.data) {
-			throw new Error(`Failed to create session: ${JSON.stringify(sessionResult.error)}`);
+		// Reuse existing session or create new one
+		let sessionId: string;
+		if (existingSession && opts.reclassify) {
+			sessionId = existingSession.sessionId;
+		} else if (existingSession) {
+			sessionId = existingSession.sessionId;
+		} else if (opts.sessionId) {
+			sessionId = opts.sessionId;
+		} else {
+			const sessionResult = await this.client.session.create({
+				body: { title: `harness: ${task.slice(0, 80)}` },
+			});
+			if (!sessionResult.data) {
+				throw new Error(`Failed to create session: ${JSON.stringify(sessionResult.error)}`);
+			}
+			sessionId = sessionResult.data.id;
 		}
-
-		const sessionId = sessionResult.data.id;
 
 		const providerID =
 			modelConfig?.transport === "opencode-go"
@@ -115,8 +156,17 @@ export class Executor {
 			throw new Error(`Failed to send prompt: ${JSON.stringify(promptResult.error)}`);
 		}
 
+		// Pin session for future continuation
+		const enrichedContext: TaskContext = {
+			...context,
+			reasoningLevel: context.reasoningLevel ?? classification.reasoningLevel,
+		};
+		this.sessionManager.pin(sessionId, pick, classification, enrichedContext);
+
 		const outputParts = promptResult.data.parts ?? [];
-		const output = outputParts.map((p: any) => p.text ?? "").join("\n");
+		const output = outputParts
+			.map((p: Record<string, unknown>) => (p.text as string) ?? "")
+			.join("\n");
 		const inputTokens = promptResult.data.info?.tokens?.input ?? 0;
 		const outputTokens = promptResult.data.info?.tokens?.output ?? 0;
 		const createdMs = promptResult.data.info?.time?.created ?? 0;
@@ -152,8 +202,12 @@ export class Executor {
 	): string {
 		const rl = context.reasoningLevel ?? classification.reasoningLevel;
 		const rlLabel = REASONING_LEVEL_LABELS[rl] ?? "medium";
+		const classifLabel =
+			classification.originalMode && classification.originalMode !== classification.mode
+				? `${classification.originalMode}→${classification.mode}`
+				: classification.mode;
 		return [
-			`mode=${classification.mode}`,
+			`mode=${classifLabel}`,
 			`classifier=${classification.mode}@${classification.confidence.toFixed(2)}`,
 			`reasoning=${rl}(${rlLabel})`,
 			`rule=${pick.reason}`,

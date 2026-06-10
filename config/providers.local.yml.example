@@ -6,3 +6,7 @@ deepseek:
 
 opencode-go:
   base_url: http://localhost:4096
+
+openrouter:
+  api_key: ${OPENROUTER_API_KEY}
+  base_url: https://openrouter.ai/api/v1

@@ -16,14 +16,17 @@ function usage(): never {
 Usage:
   harness <mode> <task>           Run a task in the given mode
   harness doctor                  Check all provider and model health
+  harness stats                   Show routing statistics
   harness --help                  Show this help
 
 Modes:
 ${getModeDescriptions()}
 
 Options:
-  --model <model>       Override the model selection (skips router)
-  --mode <mode>         Override the classifier mode (skips classifier)
+  --model <id>          Force a specific model (bypasses router + classifier)
+  --mode <mode>         Force a specific mode (bypasses classifier only)
+  --session <id>        Continue an existing session (pinned model)
+  --reclassify          Re-classify and re-route for a continued session
   --dry-run             Show the decision chain without executing
   --verbose             Show the decision chain before executing
   --config <path>       Path to config directory (default: ./config)
@@ -33,7 +36,9 @@ Examples:
   harness implement "rename UserService to AccountService"
   harness implement --dry-run "add auth to the API"
   harness implement --model deepseek-v4-pro "refactor the database layer"
+  harness implement --session abc123 "continue the previous task"
   harness doctor
+  harness stats
 `);
 	process.exit(0);
 }
@@ -60,6 +65,59 @@ async function main() {
 		return;
 	}
 
+	if (args[0] === "stats") {
+		const telemetry = new Telemetry();
+
+		const modeStats = telemetry.query(`
+			SELECT mode, COUNT(*) as count, SUM(cost_usd) as total_cost,
+			       AVG(latency_ms) as avg_latency,
+			       SUM(CASE WHEN fallback_used IS NOT NULL AND fallback_used != '' THEN 1 ELSE 0 END) as fallbacks
+			FROM calls GROUP BY mode ORDER BY count DESC
+		`);
+
+		const summary = telemetry.query(`
+			SELECT COUNT(*) as total_calls, SUM(cost_usd) as total_cost,
+			       AVG(latency_ms) as avg_latency,
+			       SUM(CASE WHEN fallback_used IS NOT NULL AND fallback_used != '' THEN 1 ELSE 0 END) as total_fallbacks,
+			       SUM(CASE WHEN user_override = 1 THEN 1 ELSE 0 END) as overrides
+			FROM calls
+		`);
+
+		console.log("harness stats");
+		console.log("=============\n");
+
+		if (modeStats.length === 0) {
+			console.log("No calls recorded yet. Run some tasks to populate stats.");
+		} else {
+			console.log("By mode:");
+			console.log(
+				`${"Mode".padEnd(12)} ${"Calls".padStart(6)} ${"Cost".padStart(10)} ${"Avg Lat".padStart(8)} ${"Fallbacks".padStart(10)}`,
+			);
+			console.log("-".repeat(50));
+			for (const row of modeStats as Record<string, unknown>[]) {
+				const mode = String(row.mode ?? "").padEnd(12);
+				const count = String(row.count ?? 0).padStart(6);
+				const cost = `$${Number(row.total_cost ?? 0).toFixed(4)}`.padStart(10);
+				const latency = `${Math.round(Number(row.avg_latency ?? 0))}ms`.padStart(8);
+				const fallbacks = String(row.fallbacks ?? 0).padStart(10);
+				console.log(`${mode} ${count} ${cost} ${latency} ${fallbacks}`);
+			}
+
+			const s = summary[0] as Record<string, unknown> | undefined;
+			if (s) {
+				console.log(`\nSummary:`);
+				console.log(`  Total calls:    ${s.total_calls}`);
+				console.log(`  Total cost:     $${Number(s.total_cost ?? 0).toFixed(4)}`);
+				console.log(`  Avg latency:    ${Math.round(Number(s.avg_latency ?? 0))}ms`);
+				console.log(`  Fallbacks:      ${s.total_fallbacks}`);
+				console.log(`  Overrides:      ${s.overrides}`);
+			}
+		}
+
+		telemetry.close();
+		return;
+	}
+
 	const mode = args[0];
 	if (!mode || !MODES.includes(mode as (typeof MODES)[number])) {
 		console.error(`Unknown mode: ${mode}`);
@@ -79,6 +137,8 @@ async function main() {
 			verbose: { type: "boolean" },
 			config: { type: "string" },
 			file: { type: "string" },
+			session: { type: "string" },
+			reclassify: { type: "boolean" },
 		},
 		strict: false,
 		allowPositionals: true,
@@ -91,6 +151,13 @@ async function main() {
 		} else {
 			const { readFileSync: readFile } = await import("node:fs");
 			task = readFile(filePath, "utf-8");
+		}
+	}
+
+	if (!task || task.trim().length === 0) {
+		// Auto-detect piped stdin when no task provided positionally
+		if (!process.stdin.isTTY) {
+			task = await readStdin();
 		}
 	}
 
@@ -132,10 +199,15 @@ async function main() {
 			verbose: parsed.values.verbose as boolean,
 			modelOverride: parsed.values.model as string | undefined,
 			modeOverride: parsed.values.mode as string | undefined,
+			sessionId: parsed.values.session as string | undefined,
+			reclassify: parsed.values.reclassify as boolean | undefined,
 		});
 
 		if (!parsed.values["dry-run"] && result.output) {
 			console.log(result.output);
+			if (result.sessionId) {
+				console.log(`\n[session: ${result.sessionId}]`);
+			}
 		}
 
 		telemetry.log(result.classification, result.pick, result.context, {

@@ -53,21 +53,72 @@ export class Router {
 		this.config = result.data;
 		this.models = modelsMap ?? new Map();
 		this.rulesMap = new Map();
-		for (const rule of this.config.defaults.fallback_chain) {
-			if (!this.models.has(rule) && rule !== "deepseek-v4-flash" && rule !== "deepseek-v4-pro") {
-				// fallback chains might reference models not yet loaded
-			}
-		}
 		for (const rule of this.config.rules) {
 			this.rulesMap.set(rule.mode as string, {
 				...rule,
 				mode: rule.mode as Mode,
 			});
 		}
+		if (this.models.size > 0) {
+			this.validateReferences();
+		}
 	}
 
 	setModels(models: Map<string, ModelConfig>) {
 		this.models = models;
+		this.validateReferences();
+	}
+
+	private validateReferences(): void {
+		const validOperators = new Set([
+			"estimated_diff_lines_less_than",
+			"estimated_diff_lines_greater_than",
+			"file_count_greater_than",
+			"file_count_less_than",
+			"estimated_tokens_greater_than",
+			"estimated_tokens_less_than",
+			"reasoning_less_than",
+			"reasoning_greater_than",
+		]);
+
+		const errors: string[] = [];
+
+		for (const rule of this.config.rules) {
+			if (!this.models.has(rule.model)) {
+				errors.push(`rule "${rule.id}": model "${rule.model}" not in models registry`);
+			}
+			if (rule.fallback && !this.models.has(rule.fallback)) {
+				errors.push(`rule "${rule.id}": fallback "${rule.fallback}" not in models registry`);
+			}
+			if (rule.conditions) {
+				for (let ci = 0; ci < rule.conditions.length; ci++) {
+					const condition = rule.conditions[ci];
+					if (!condition) continue;
+					if (!this.models.has(condition.model)) {
+						errors.push(
+							`rule "${rule.id}", condition ${ci}: model "${condition.model}" not in models registry`,
+						);
+					}
+					for (const key of Object.keys(condition.when)) {
+						if (!validOperators.has(key)) {
+							errors.push(
+								`rule "${rule.id}", condition ${ci}: unknown operator "${key}". Valid: ${[...validOperators].join(", ")}`,
+							);
+						}
+					}
+				}
+			}
+		}
+
+		for (const model of this.config.defaults.fallback_chain) {
+			if (!this.models.has(model)) {
+				errors.push(`defaults.fallback_chain: model "${model}" not in models registry`);
+			}
+		}
+
+		if (errors.length > 0) {
+			throw new Error(`Routing rules validation failed:\n  - ${errors.join("\n  - ")}`);
+		}
 	}
 
 	route(

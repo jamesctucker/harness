@@ -1,4 +1,11 @@
 import type { Mode } from "../types.js";
+import { debugConfig } from "./debug.js";
+import { deployConfig } from "./deploy.js";
+import { designConfig } from "./design.js";
+import { researchConfig } from "./research.js";
+import { reviewConfig } from "./review.js";
+import { summarizeConfig } from "./summarize.js";
+import { testConfig } from "./test.js";
 
 export interface ModeConfig {
 	name: Mode;
@@ -12,41 +19,13 @@ const MODE_CONFIGS: Record<Mode, ModeConfig> = {
 		description: "Write code — diffs, commits, implementation",
 		defaultSkillPath: "implement/SKILL.md",
 	},
-	design: {
-		name: "design",
-		description: "Plan, scope, architect — plan docs, diagrams, specs",
-		defaultSkillPath: "design/SKILL.md",
-	},
-	test: {
-		name: "test",
-		description: "Write or run tests — test files, test runs",
-		defaultSkillPath: "test/SKILL.md",
-	},
-	review: {
-		name: "review",
-		description: "Critique, audit — review reports",
-		defaultSkillPath: "review/SKILL.md",
-	},
-	deploy: {
-		name: "deploy",
-		description: "Ship, release — deploy logs, infrastructure changes",
-		defaultSkillPath: "deploy/SKILL.md",
-	},
-	debug: {
-		name: "debug",
-		description: "Find/fix a bug — diagnosis + patch",
-		defaultSkillPath: "debug/SKILL.md",
-	},
-	summarize: {
-		name: "summarize",
-		description: "Compress, recap — briefs, summaries",
-		defaultSkillPath: "summarize/SKILL.md",
-	},
-	research: {
-		name: "research",
-		description: "Investigate, learn — cited reports, explorations",
-		defaultSkillPath: "research/SKILL.md",
-	},
+	design: designConfig,
+	test: testConfig,
+	review: reviewConfig,
+	deploy: deployConfig,
+	debug: debugConfig,
+	summarize: summarizeConfig,
+	research: researchConfig,
 };
 
 export function getModeConfig(mode: Mode): ModeConfig {

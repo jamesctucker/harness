@@ -55,7 +55,7 @@ function countFiles(dir: string): number {
 }
 
 function detectImage(task: string): boolean {
-	return IMAGE_EXTENSIONS.has("") ? false : /\.(png|jpe?g|gif|webp|svg|bmp)/i.test(task);
+	return /\.(png|jpe?g|gif|webp|svg|bmp)/i.test(task);
 }
 
 function hasImageFiles(dir: string): boolean {

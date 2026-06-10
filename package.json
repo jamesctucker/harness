@@ -23,6 +23,7 @@
     "typescript": "^5"
   },
   "dependencies": {
+    "@opencode-ai/plugin": "^1.17.3",
     "@opencode-ai/sdk": "^1.17.3",
     "yaml": "^2.9.0",
     "zod": "^4.4.3"

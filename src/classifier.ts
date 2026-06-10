@@ -4,8 +4,13 @@ import { resolvePromptsDir } from "./paths.js";
 import type { ModelCall } from "./providers/base.js";
 import type { Classification, Mode, ReasoningLevel, TaskContext } from "./types.js";
 
+export interface ClassifyOptions {
+	modeHint?: Mode;
+	modeOverride?: Mode;
+}
+
 export interface Classifier {
-	classify(task: string, context?: TaskContext, modeHint?: Mode): Promise<Classification>;
+	classify(task: string, context?: TaskContext, opts?: ClassifyOptions): Promise<Classification>;
 }
 
 export class DeepseekFlashClassifier implements Classifier {
@@ -21,9 +26,11 @@ export class DeepseekFlashClassifier implements Classifier {
 	async classify(
 		task: string,
 		context?: TaskContext,
-		modeOverride?: Mode,
+		opts?: ClassifyOptions,
 	): Promise<Classification> {
-		const prompt = this.renderPrompt(task, context, modeOverride);
+		const modeHint = opts?.modeHint ?? opts?.modeOverride;
+		const modeOverride = opts?.modeOverride;
+		const prompt = this.renderPrompt(task, context, modeHint);
 
 		try {
 			const result = await this.adapter.complete(prompt, {
@@ -39,6 +46,7 @@ export class DeepseekFlashClassifier implements Classifier {
 					return {
 						...parsed,
 						mode: modeOverride,
+						originalMode: parsed.mode,
 						reasoning: `${parsed.reasoning}; mode overridden via --mode flag`,
 					};
 				}
@@ -51,8 +59,18 @@ export class DeepseekFlashClassifier implements Classifier {
 		if (modeOverride) {
 			return {
 				mode: modeOverride,
+				originalMode: undefined,
 				confidence: 0.6,
 				reasoning: `Classifier failed; mode forced via --mode flag`,
+				reasoningLevel: 2,
+			};
+		}
+
+		if (modeHint) {
+			return {
+				mode: modeHint,
+				confidence: 0.5,
+				reasoning: `Classifier failed, using mode hint "${modeHint}" as fallback`,
 				reasoningLevel: 2,
 			};
 		}

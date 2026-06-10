@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,15 @@ defaults:
   below_confidence_action: implement
 
 rules:
+  - id: design-default
+    mode: design
+    model: glm-5.1
+    fallback: kimi-k2.6
+    conditions:
+      - when:
+          file_count_greater_than: 50
+        model: kimi-k2.6
+
   - id: implement-default
     mode: implement
     model: deepseek-v4-pro
@@ -32,6 +41,47 @@ rules:
     mode: test
     model: deepseek-v4-flash
     fallback: deepseek-v4-pro
+
+  - id: review-default
+    mode: review
+    model: kimi-k2.6
+    fallback: glm-5.1
+    conditions:
+      - when:
+          file_count_greater_than: 50
+        model: kimi-k2.6
+
+  - id: deploy-default
+    mode: deploy
+    model: glm-5.1
+    fallback: kimi-k2.6
+
+  - id: debug-default
+    mode: debug
+    model: deepseek-v4-pro
+    fallback: kimi-k2.6
+    conditions:
+      - when:
+          reasoning_greater_than: 2
+        model: deepseek-v4-pro
+
+  - id: summarize-default
+    mode: summarize
+    model: deepseek-v4-flash
+    fallback: deepseek-v4-pro
+    conditions:
+      - when:
+          estimated_tokens_greater_than: 10000
+        model: deepseek-v4-pro
+
+  - id: research-default
+    mode: research
+    model: glm-5.1
+    fallback: kimi-k2.6
+    conditions:
+      - when:
+          file_count_greater_than: 50
+        model: kimi-k2.6
 `;
 
 const testModels = new Map<string, ModelConfig>([
@@ -66,223 +116,168 @@ const testModels = new Map<string, ModelConfig>([
 			capabilities: ["tool_use", "streaming"],
 		},
 	],
+	[
+		"kimi-k2.6",
+		{
+			id: "kimi-k2.6",
+			transport: "opencode-go",
+			model: "kimi-k2.6",
+			capabilities: ["tool_use", "streaming", "long_context"],
+		},
+	],
 ]);
 
 let tempDir: string;
 
-beforeEach(() => {
-	tempDir = join(tmpdir(), `harness-test-${Date.now()}`);
+function makeRouter(): Router {
+	tempDir = join(tmpdir(), `harness-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 	mkdirSync(tempDir, { recursive: true });
 	writeFileSync(join(tempDir, "routing-rules.yml"), testRoutingRules);
-});
+	const router = new Router(join(tempDir, "routing-rules.yml"), testModels);
+	router.setModels(testModels);
+	return router;
+}
 
-describe("Router", () => {
+function classif(mode: string, confidence = 0.9, reasoningLevel = 2): Classification {
+	return {
+		mode: mode as Classification["mode"],
+		confidence,
+		reasoning: `${mode} task`,
+		reasoningLevel: reasoningLevel as Classification["reasoningLevel"],
+	};
+}
+
+function ctx(overrides: Partial<TaskContext> = {}): TaskContext {
+	return {
+		fileCount: 20,
+		hasImage: false,
+		estimatedTokens: 500,
+		estimatedDiffLines: 100,
+		reasoningLevel: 2,
+		...overrides,
+	};
+}
+
+describe("Router — all 8 modes", () => {
+	it("routes design mode to glm-5.1 by default", () => {
+		const router = makeRouter();
+		const pick = router.route(classif("design"), ctx({ fileCount: 5 }));
+		expect(pick.model).toBe("glm-5.1");
+		expect(pick.fallback).toBe("kimi-k2.6");
+	});
+
+	it("routes design with large file count to kimi-k2.6", () => {
+		const router = makeRouter();
+		const pick = router.route(classif("design"), ctx({ fileCount: 80 }));
+		expect(pick.model).toBe("kimi-k2.6");
+	});
+
 	it("routes implement mode to deepseek-v4-pro by default", () => {
-		const router = new Router(join(tempDir, "routing-rules.yml"), testModels);
-		router.setModels(testModels);
-
-		const classification: Classification = {
-			mode: "implement",
-			confidence: 0.92,
-			reasoning: "Code implementation task",
-			reasoningLevel: 2,
-		};
-
-		const context: TaskContext = {
-			fileCount: 50,
-			hasImage: false,
-			estimatedTokens: 500,
-			estimatedDiffLines: 200,
-			reasoningLevel: 2,
-		};
-
-		const pick = router.route(classification, context);
+		const router = makeRouter();
+		const pick = router.route(classif("implement", 0.92), ctx({ estimatedDiffLines: 200 }));
 		expect(pick.model).toBe("deepseek-v4-pro");
 		expect(pick.fallback).toBe("glm-5.1");
 	});
 
 	it("routes simple implement tasks to deepseek-v4-flash", () => {
-		const router = new Router(join(tempDir, "routing-rules.yml"), testModels);
-		router.setModels(testModels);
-
-		const classification: Classification = {
-			mode: "implement",
-			confidence: 0.85,
-			reasoning: "Small rename task",
-			reasoningLevel: 1,
-		};
-
-		const context: TaskContext = {
-			fileCount: 10,
-			hasImage: false,
-			estimatedTokens: 200,
-			estimatedDiffLines: 30,
-			reasoningLevel: 1,
-		};
-
-		const pick = router.route(classification, context);
+		const router = makeRouter();
+		const pick = router.route(
+			classif("implement", 0.85, 1),
+			ctx({ estimatedDiffLines: 30, reasoningLevel: 1 }),
+		);
 		expect(pick.model).toBe("deepseek-v4-flash");
 	});
 
-	it("routes review tasks to deepseek-v4-pro even with small diff lines", () => {
-		const router = new Router(join(tempDir, "routing-rules.yml"), testModels);
-		router.setModels(testModels);
-
-		const classification: Classification = {
-			mode: "implement",
-			confidence: 0.9,
-			reasoning: "Security review task",
-			reasoningLevel: 3,
-		};
-
-		const context: TaskContext = {
-			fileCount: 5,
-			hasImage: false,
-			estimatedTokens: 100,
-			estimatedDiffLines: 5,
-			reasoningLevel: 3,
-		};
-
-		const pick = router.route(classification, context);
+	it("routes high-reasoning implement to deepseek-v4-pro", () => {
+		const router = makeRouter();
+		const pick = router.route(classif("implement", 0.9, 3), ctx({ reasoningLevel: 3 }));
 		expect(pick.model).toBe("deepseek-v4-pro");
 		expect(pick.reason).toContain("reasoning_greater_than");
 	});
 
-	it("routes low-reasoning cleanup to flash despite medium diff size", () => {
-		const router = new Router(join(tempDir, "routing-rules.yml"), testModels);
-		router.setModels(testModels);
-
-		const classification: Classification = {
-			mode: "implement",
-			confidence: 0.88,
-			reasoning: "Cleanup stale links",
-			reasoningLevel: 1,
-		};
-
-		const context: TaskContext = {
-			fileCount: 20,
-			hasImage: false,
-			estimatedTokens: 150,
-			estimatedDiffLines: 15,
-			reasoningLevel: 1,
-		};
-
-		const pick = router.route(classification, context);
+	it("routes test mode to deepseek-v4-flash", () => {
+		const router = makeRouter();
+		const pick = router.route(classif("test"), ctx());
 		expect(pick.model).toBe("deepseek-v4-flash");
+		expect(pick.fallback).toBe("deepseek-v4-pro");
 	});
 
-	it("respects --model override", () => {
-		const router = new Router(join(tempDir, "routing-rules.yml"), testModels);
-		router.setModels(testModels);
+	it("routes review mode to kimi-k2.6", () => {
+		const router = makeRouter();
+		const pick = router.route(classif("review"), ctx());
+		expect(pick.model).toBe("kimi-k2.6");
+		expect(pick.fallback).toBe("glm-5.1");
+	});
 
-		const classification: Classification = {
-			mode: "implement",
-			confidence: 0.9,
-			reasoning: "Implementation task",
-			reasoningLevel: 2,
-		};
+	it("routes deploy mode to glm-5.1", () => {
+		const router = makeRouter();
+		const pick = router.route(classif("deploy"), ctx());
+		expect(pick.model).toBe("glm-5.1");
+		expect(pick.fallback).toBe("kimi-k2.6");
+	});
 
-		const context: TaskContext = {
-			fileCount: 50,
-			hasImage: false,
-			estimatedTokens: 500,
-			reasoningLevel: 2,
-		};
+	it("routes debug mode to deepseek-v4-pro", () => {
+		const router = makeRouter();
+		const pick = router.route(classif("debug"), ctx());
+		expect(pick.model).toBe("deepseek-v4-pro");
+		expect(pick.fallback).toBe("kimi-k2.6");
+	});
 
-		const pick = router.route(classification, context, "glm-5.1");
+	it("routes summarize mode to deepseek-v4-flash", () => {
+		const router = makeRouter();
+		const pick = router.route(classif("summarize"), ctx());
+		expect(pick.model).toBe("deepseek-v4-flash");
+		expect(pick.fallback).toBe("deepseek-v4-pro");
+	});
+
+	it("routes summarize with large tokens to deepseek-v4-pro", () => {
+		const router = makeRouter();
+		const pick = router.route(classif("summarize"), ctx({ estimatedTokens: 15000 }));
+		expect(pick.model).toBe("deepseek-v4-pro");
+	});
+
+	it("routes research mode to glm-5.1", () => {
+		const router = makeRouter();
+		const pick = router.route(classif("research"), ctx());
+		expect(pick.model).toBe("glm-5.1");
+		expect(pick.fallback).toBe("kimi-k2.6");
+	});
+
+	it("routes research with large file count to kimi-k2.6", () => {
+		const router = makeRouter();
+		const pick = router.route(classif("research"), ctx({ fileCount: 80 }));
+		expect(pick.model).toBe("kimi-k2.6");
+	});
+
+	it("respects --model override regardless of mode", () => {
+		const router = makeRouter();
+		const pick = router.route(classif("debug", 0.9), ctx(), "glm-5.1");
 		expect(pick.model).toBe("glm-5.1");
 		expect(pick.reason).toContain("override");
 	});
 
-	it("uses fallback when no rule matches mode", () => {
-		const router = new Router(join(tempDir, "routing-rules.yml"), testModels);
-		router.setModels(testModels);
+	it("rejects unknown condition operators at startup", () => {
+		const badRules = testRoutingRules.replace("file_count_greater_than: 50", "bogus_operator: 50");
+		writeFileSync(join(tempDir, "routing-rules.yml"), badRules);
+		expect(() => new Router(join(tempDir, "routing-rules.yml"), testModels)).toThrow(
+			"unknown operator",
+		);
+	});
 
-		const classification: Classification = {
-			mode: "design",
-			confidence: 0.8,
-			reasoning: "Architecture task",
-			reasoningLevel: 3,
-		};
-
-		const context: TaskContext = {
-			fileCount: 20,
-			hasImage: false,
-			estimatedTokens: 400,
-			reasoningLevel: 3,
-		};
-
-		const pick = router.route(classification, context);
-		expect(pick.model).toBe("deepseek-v4-flash");
-		expect(pick.reason).toContain("no rule");
+	it("rejects missing model references at startup", () => {
+		const badRules = testRoutingRules.replace("model: glm-5.1", "model: nonexistent-model");
+		writeFileSync(join(tempDir, "routing-rules.yml"), badRules);
+		expect(() => new Router(join(tempDir, "routing-rules.yml"), testModels)).toThrow(
+			"models registry",
+		);
 	});
 
 	it("includes estimated cost for models with pricing", () => {
-		const router = new Router(join(tempDir, "routing-rules.yml"), testModels);
-		router.setModels(testModels);
-
-		const classification: Classification = {
-			mode: "implement",
-			confidence: 0.9,
-			reasoning: "Code task",
-			reasoningLevel: 2,
-		};
-
-		const context: TaskContext = {
-			fileCount: 50,
-			hasImage: false,
-			estimatedTokens: 1000,
-			estimatedDiffLines: 150,
-			reasoningLevel: 2,
-		};
-
-		const pick = router.route(classification, context);
+		const router = makeRouter();
+		const pick = router.route(
+			classif("implement", 0.9),
+			ctx({ estimatedTokens: 1000, estimatedDiffLines: 150 }),
+		);
 		expect(pick.estimatedCostUsd).toBeGreaterThan(0);
-	});
-
-	it("routes high-reasoning debug tasks to pro regardless of scope", () => {
-		const router = new Router(join(tempDir, "routing-rules.yml"), testModels);
-		router.setModels(testModels);
-
-		const classification: Classification = {
-			mode: "implement",
-			confidence: 0.91,
-			reasoning: "Debug subtle race condition",
-			reasoningLevel: 3,
-		};
-
-		const context: TaskContext = {
-			fileCount: 3,
-			hasImage: false,
-			estimatedTokens: 80,
-			estimatedDiffLines: 5,
-			reasoningLevel: 3,
-		};
-
-		const pick = router.route(classification, context);
-		expect(pick.model).toBe("deepseek-v4-pro");
-	});
-
-	it("routes medium-reasoning tasks with small scope to flash", () => {
-		const router = new Router(join(tempDir, "routing-rules.yml"), testModels);
-		router.setModels(testModels);
-
-		const classification: Classification = {
-			mode: "implement",
-			confidence: 0.87,
-			reasoning: "Simple fix",
-			reasoningLevel: 2,
-		};
-
-		const context: TaskContext = {
-			fileCount: 10,
-			hasImage: false,
-			estimatedTokens: 100,
-			estimatedDiffLines: 20,
-			reasoningLevel: 2,
-		};
-
-		const pick = router.route(classification, context);
-		expect(pick.model).toBe("deepseek-v4-flash");
 	});
 });

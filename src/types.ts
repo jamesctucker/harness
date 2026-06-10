@@ -55,6 +55,7 @@ export interface Classification {
 	confidence: number;
 	reasoning: string;
 	reasoningLevel: ReasoningLevel;
+	originalMode?: Mode;
 }
 
 export interface ModelPick {

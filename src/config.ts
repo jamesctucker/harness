@@ -6,6 +6,7 @@ import { resolveConfigPath } from "./paths.js";
 import type { ModelCall } from "./providers/base.js";
 import { DeepseekAdapter } from "./providers/deepseek.js";
 import { OpenCodeGoAdapter } from "./providers/opencode-go.js";
+import { OpenRouterAdapter } from "./providers/openrouter.js";
 import type { ModelConfig, ProviderConfig, RoutingConfig } from "./types.js";
 
 const ModelConfigSchema = z.object({
@@ -102,6 +103,9 @@ export function loadConfig(configDir?: string): AppConfig {
 				break;
 			case "opencode-go":
 				adapter = new OpenCodeGoAdapter(modelConfig, providerConfig);
+				break;
+			case "openrouter":
+				adapter = new OpenRouterAdapter(modelConfig, providerConfig);
 				break;
 			default:
 				throw new Error(`Unknown transport: ${modelConfig.transport} for model ${id}`);

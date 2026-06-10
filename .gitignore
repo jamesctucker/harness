@@ -13,3 +13,4 @@ memory/audit/harness.db
 
 # Bun
 .bun/
+memory/sessions/
